@@ -3,8 +3,8 @@
  * Auto generated Run-Time-Environment Component Configuration File
  *      *** Do not modify ! ***
  *
- * Project: 'task1' 
- * Target:  'task1' 
+ * Project: 'framework' 
+ * Target:  'framework' 
  */
 
 #ifndef RTE_COMPONENTS_H

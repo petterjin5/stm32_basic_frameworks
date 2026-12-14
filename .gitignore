@@ -1,3 +1,4 @@
+MDK-ARM/framework/
 MDK-ARM/task1/
 MDK-ARM/*/*.o
 MDK-ARM/*/*.d
@@ -13,6 +14,8 @@ MDK-ARM/*.uvoptx
 MDK-ARM/*.uvguix.*
 MDK-ARM/Listings/
 MDK-ARM/Objects/
+MDK-ARM/*.lst
+MDK-ARM/DebugConfig/
 Debug/
 Release/
 build/
