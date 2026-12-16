@@ -16,6 +16,7 @@ MDK-ARM/Listings/
 MDK-ARM/Objects/
 MDK-ARM/*.lst
 MDK-ARM/DebugConfig/
+MDK-ARM/EventRecorderStub.scvd
 Debug/
 Release/
 build/
