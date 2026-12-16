@@ -2,6 +2,7 @@
 #include "bsp_uart.h"
 #include "bsp_log.h"
 #include "bsp_tim.h"
+#include "bsp_can.h"
 #include "cmsis_os2.h"
 #include <string.h>
 
@@ -22,6 +23,11 @@ static osSemaphoreId_t     s_hb_sem                 = NULL;     /*信号量 ID*/
 static osThreadId_t        s_comm_tid               = NULL;     /*任务（线程）ID*/
 static osThreadId_t        s_mon_tid                = NULL;
 static volatile uint32_t   s_tim3_ticks             = 0U;       /*禁止编译器优化*/
+static bsp_can_t         *s_can_blk                 = NULL;
+static bsp_can_t         *s_can_it                  = NULL;
+static osMessageQueueId_t s_can_rx_queue            = NULL;
+static volatile uint32_t  s_can_tx_it_cnt           = 0U;
+static uint8_t            s_can_seq                 = 0U;
 
 /* UART DMA+IDLE 接收回调（中断上下文）：仅打包丢进队列，绝不做耗时处理,UART DMA+IDLE 中断回调：只把帧送进队列 */
 static void on_uart1_rx(const uint8_t *data, uint16_t len, void *ctx)
@@ -47,6 +53,22 @@ static void on_tim3_period(void *ctx)
     if ((s_tim3_ticks % 200U) == 0U && s_hb_sem != NULL) {
         (void)osSemaphoreRelease(s_hb_sem);
     }
+}
+
+/* CAN 接收中断回调：把收到的 CAN 报文塞进队列，绝不在中断里打印 */
+static void on_can_rx(const bsp_can_msg_t *msg, void *ctx)
+{
+    (void)ctx;
+    if (s_can_rx_queue != NULL && msg != NULL) {
+        (void)osMessageQueuePut(s_can_rx_queue, msg, 0U, 0U);
+    }
+}
+
+/* CAN 中断发送完成回调：累加计数，证明 TX 完成中断真的触发了 */
+static void on_can_tx_done(void *ctx)
+{
+    (void)ctx;
+    s_can_tx_it_cnt++;
 }
 
 /* 通信任务：平时阻塞等队列不占 CPU，收到帧立刻醒来处理 */
@@ -83,6 +105,26 @@ static void monitor_task_entry(void *arg)
                   (unsigned long)s_tim3_ticks,
                   (unsigned long)osThreadGetStackSpace(s_comm_tid),
                   (unsigned long)osThreadGetStackSpace(s_mon_tid));
+
+            /* 每 2 秒用两种模式各发 1 帧 CAN（Loopback 模式下会立刻回环自收） */
+            s_can_seq++;
+            uint8_t tx_blk[4] = { 0xAAU, s_can_seq, 0x01U, 0x55U };
+            uint8_t tx_it[4]  = { 0xBBU, s_can_seq, 0x02U, 0x66U };
+
+            fw_err_t e1 = BSP_CAN_Send(s_can_blk, tx_blk, 4U, 20U);
+            fw_err_t e2 = BSP_CAN_Send(s_can_it,  tx_it,  4U, 0U);
+            if (e1 != FW_OK || e2 != FW_OK) {
+                LOG_E("CAN", "tx err: blk=%s it=%s", fw_err_str(e1), fw_err_str(e2));
+            }
+
+            /* 把队列里刚回环收到的帧全部取出来打印（最多等 10ms） */
+            bsp_can_msg_t rx;
+            while (osMessageQueueGet(s_can_rx_queue, &rx, NULL, 10U) == osOK) {
+                LOG_I("CAN", "rx id=0x%03lX len=%u data=%02X %02X %02X %02X | tx_it_done=%lu",
+                      (unsigned long)rx.id, rx.len,
+                      rx.data[0], rx.data[1], rx.data[2], rx.data[3],
+                      (unsigned long)s_can_tx_it_cnt);
+            }
         }
     }
 }
@@ -108,12 +150,18 @@ void App_Init(void)
     /*创建消息队列*/
     s_rx_queue = osMessageQueueNew(4U, sizeof(app_rx_frame_t), NULL);
     s_hb_sem   = osSemaphoreNew(1U, 0U, NULL);
+    s_rx_queue     = osMessageQueueNew(4U, sizeof(app_rx_frame_t), NULL);
+    s_hb_sem       = osSemaphoreNew(1U, 0U, NULL);
+    s_can_rx_queue = osMessageQueueNew(4U, sizeof(bsp_can_msg_t), NULL);
     /*若创建队列失败则报错*/
     if (s_rx_queue == NULL || s_hb_sem == NULL) {
         LOG_E("APP", "ipc create failed: %s", fw_err_str(FW_ERR_NO_MEM));
         return;
     }
-
+    if (s_rx_queue == NULL || s_hb_sem == NULL || s_can_rx_queue == NULL) {
+        LOG_E("APP", "ipc create failed: %s", fw_err_str(FW_ERR_NO_MEM));
+        return;
+    }
     const osThreadAttr_t comm_attr = {
         .name = "commTask", .stack_size = 768U, .priority = osPriorityNormal
     };
@@ -150,5 +198,21 @@ void App_Init(void)
     /*不管是第 3 步注册失败，还是第 4 步启动失败，都在这里统一报红字日志*/
     if (err != FW_OK) {
         LOG_E("APP", "tim3 init failed: %s", fw_err_str(err));
+    }
+        bsp_can_cfg_t can_blk_cfg = {
+        .bus = BSP_CAN_1, .tx_mode = BSP_CAN_TX_BLOCKING,
+        .tx_id = 0x101U, .rx_id = 0x101U,
+        .rx_cb = on_can_rx, .tx_cb = NULL, .user_ctx = NULL
+    };
+    
+    /*先建队列，最后注册开外设*/
+    bsp_can_cfg_t can_it_cfg = {
+        .bus = BSP_CAN_1, .tx_mode = BSP_CAN_TX_IT,
+        .tx_id = 0x102U, .rx_id = 0x102U,
+        .rx_cb = on_can_rx, .tx_cb = on_can_tx_done, .user_ctx = NULL
+    };
+    if (BSP_CAN_Register(&can_blk_cfg, &s_can_blk) != FW_OK ||
+        BSP_CAN_Register(&can_it_cfg,  &s_can_it)  != FW_OK) {
+        LOG_E("APP", "can register failed");
     }
 }
