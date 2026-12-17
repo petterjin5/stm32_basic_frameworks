@@ -3,6 +3,7 @@
 #include "bsp_log.h"
 #include "bsp_tim.h"
 #include "bsp_can.h"
+#include "bsp_i2c.h"
 #include "cmsis_os2.h"
 #include <string.h>
 
@@ -23,11 +24,15 @@ static osSemaphoreId_t     s_hb_sem                 = NULL;     /*信号量 ID*/
 static osThreadId_t        s_comm_tid               = NULL;     /*任务（线程）ID*/
 static osThreadId_t        s_mon_tid                = NULL;
 static volatile uint32_t   s_tim3_ticks             = 0U;       /*禁止编译器优化*/
-static bsp_can_t         *s_can_blk                 = NULL;
-static bsp_can_t         *s_can_it                  = NULL;
-static osMessageQueueId_t s_can_rx_queue            = NULL;
-static volatile uint32_t  s_can_tx_it_cnt           = 0U;
-static uint8_t            s_can_seq                 = 0U;
+static bsp_can_t          *s_can_blk                = NULL;
+static bsp_can_t          *s_can_it                 = NULL;
+static osMessageQueueId_t  s_can_rx_queue           = NULL;
+static volatile uint32_t   s_can_tx_it_cnt          = 0U;
+static uint8_t             s_can_seq                = 0U;
+static bsp_i2c_t          *s_i2c_blk                = NULL;
+static bsp_i2c_t          *s_i2c_dma                = NULL;
+static uint8_t             s_i2c_who_am_i           = 0U;
+static volatile fw_err_t   s_i2c_dma_res            = FW_ERR_NOT_READY;
 
 /* UART DMA+IDLE 接收回调（中断上下文）：仅打包丢进队列，绝不做耗时处理,UART DMA+IDLE 中断回调：只把帧送进队列 */
 static void on_uart1_rx(const uint8_t *data, uint16_t len, void *ctx)
@@ -71,6 +76,13 @@ static void on_can_tx_done(void *ctx)
     s_can_tx_it_cnt++;
 }
 
+/* I2C DMA 完成或总线出错回调：只记下结果码，不在中断里打印 */
+static void on_i2c_done(fw_err_t err, void *ctx)
+{
+    (void)ctx;
+    s_i2c_dma_res = err;
+}
+
 /* 通信任务：平时阻塞等队列不占 CPU，收到帧立刻醒来处理 */
 static void comm_task_entry(void *arg)
 {
@@ -99,12 +111,17 @@ static void comm_task_entry(void *arg)
 static void monitor_task_entry(void *arg)
 {
     (void)arg;
+    uint32_t cnt = 0U;
+
     for (;;) {
         if (osSemaphoreAcquire(s_hb_sem, osWaitForever) == osOK) {
+            cnt++;
             LOG_I("MON", "tim3_ticks=%lu | comm_free=%luB | mon_free=%luB",
-                  (unsigned long)s_tim3_ticks,
-                  (unsigned long)osThreadGetStackSpace(s_comm_tid),
-                  (unsigned long)osThreadGetStackSpace(s_mon_tid));
+                (unsigned long)s_tim3_ticks,
+                (unsigned long)osThreadGetStackSpace(s_comm_tid),
+                (unsigned long)osThreadGetStackSpace(s_mon_tid));
+            LOG_I("MON","hello this is message#%lu",
+                (unsigned long)cnt);                           
 
             /* 每 2 秒用两种模式各发 1 帧 CAN（Loopback 模式下会立刻回环自收） */
             s_can_seq++;
@@ -148,16 +165,10 @@ void App_Init(void)
 
     /* 2. 先创建 IPC（队列 + 二值信号量），再启任务和中断 */
     /*创建消息队列*/
-    s_rx_queue = osMessageQueueNew(4U, sizeof(app_rx_frame_t), NULL);
-    s_hb_sem   = osSemaphoreNew(1U, 0U, NULL);
     s_rx_queue     = osMessageQueueNew(4U, sizeof(app_rx_frame_t), NULL);
     s_hb_sem       = osSemaphoreNew(1U, 0U, NULL);
     s_can_rx_queue = osMessageQueueNew(4U, sizeof(bsp_can_msg_t), NULL);
     /*若创建队列失败则报错*/
-    if (s_rx_queue == NULL || s_hb_sem == NULL) {
-        LOG_E("APP", "ipc create failed: %s", fw_err_str(FW_ERR_NO_MEM));
-        return;
-    }
     if (s_rx_queue == NULL || s_hb_sem == NULL || s_can_rx_queue == NULL) {
         LOG_E("APP", "ipc create failed: %s", fw_err_str(FW_ERR_NO_MEM));
         return;
@@ -215,4 +226,30 @@ void App_Init(void)
         BSP_CAN_Register(&can_it_cfg,  &s_can_it)  != FW_OK) {
         LOG_E("APP", "can register failed");
     }
+
+    /* 4. I2C 双模式自检（按 MPU6050 地址 0x68、WHO_AM_I 寄存器 0x75 探测） */
+    bsp_i2c_cfg_t i2c_blk_cfg = {
+        .bus = BSP_I2C_1, .dev_addr = 0x68U, .mode = BSP_I2C_MODE_BLOCKING,
+        .done_cb = NULL, .user_ctx = NULL
+    };
+    bsp_i2c_cfg_t i2c_dma_cfg = {
+        .bus = BSP_I2C_1, .dev_addr = 0x68U, .mode = BSP_I2C_MODE_DMA,
+        .done_cb = on_i2c_done, .user_ctx = NULL
+    };
+    if (BSP_I2C_Register(&i2c_blk_cfg, &s_i2c_blk) == FW_OK &&
+        BSP_I2C_Register(&i2c_dma_cfg, &s_i2c_dma) == FW_OK) {
+        fw_err_t probe_err = BSP_I2C_IsDeviceReady(s_i2c_blk, 20U);
+        LOG_W("I2C", "probe 0x68 (blocking): %s", fw_err_str(probe_err));
+
+        fw_err_t dma_err = BSP_I2C_MemRead(s_i2c_dma, 0x75U, &s_i2c_who_am_i, 1U, 0U);
+        if (dma_err != FW_OK) {
+            LOG_W("I2C", "dma read start: %s", fw_err_str(dma_err));
+        } else {
+            osDelay(20U);
+            LOG_W("I2C", "dma read done: %s (who=0x%02X)",
+                  fw_err_str(s_i2c_dma_res), s_i2c_who_am_i);
+        }
+    } else {
+        LOG_E("APP", "i2c register failed");
+    }    
 }
