@@ -262,6 +262,7 @@ void App_Init(void)
     }
 
 
+    /*心跳*/
     /* 2. 先创建 IPC（队列 + 二值信号量），再启任务和中断 */
     /*创建消息队列*/
     s_rx_queue     = osMessageQueueNew(4U, sizeof(app_rx_frame_t), NULL);
@@ -286,7 +287,7 @@ void App_Init(void)
         LOG_E("APP", "task create failed: %s", fw_err_str(FW_ERR_NO_MEM));
         return;
     }
-
+ 
 
     /* 3. 最后再启动串口接收和 TIM3 定时中断 */
     /*正式开启串口 1 的 DMA+IDLE 接收，如果启动失败打印错误码*/
