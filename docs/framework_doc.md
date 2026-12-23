@@ -1,9 +1,9 @@
-# Frameworks 开发文档
+# basic_framework 开发文档
 
 - **目标平台**：STM32F103C8T6（Cortex-M3，64 KB Flash / 20 KB RAM，72 MHz）
 - **操作系统**：FreeRTOS（CMSIS-RTOS v2 接口，Heap_4 = 6144 Bytes）
 - **工具链**：STM32CubeMX 6.11.1（`STM32Cube FW_F1 V1.8.7`）+ Keil MDK-ARM（`ARMCC V5.06 update 5`，`--c99`，MicroLIB）
-- **参考架构**：湖南大学跃鹿战队开源 `basic_framework`（纯 C 语言分层改写）
+- **架构模式**：严格单向三层纯 C 架构（BSP / Modules / Application）
 - **框架定位**：面向**各类机器人（云台 / 底盘 / 机械臂）与加工机（多轴定位 / 主轴）**的长期通用纯 C 模板底座——兼容脉冲步进与 CAN/串口总线电机混合编组，保持极简可控、易扩展、易移植。
 
 ---
@@ -267,9 +267,9 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
 
 ---
 
-## 5. 最小跨芯片移植步骤（第二块不同型号 STM32：1 UART + 1 TIM）
+## 5. 跨芯片最小移植指南（以 1 UART + 1 TIM 为例）
 
-将本框架移植到第二块不同型号 STM32（如 STM32F4 / G4 / F0 系列）跑通 1 路 UART 和 1 路 Timer 时，改动边界清晰：
+将本框架移植到其他型号 STM32（如 STM32F4 / G4 / F0 系列）跑通 1 路 UART 和 1 路 Timer 时，改动边界清晰：
 
 1. **用 CubeMX 为新芯片生成底层工程**：
    - 使能目标串口（配好异步通信、全局中断及 TX/RX DMA）、目标定时器（开启定时中断）、FreeRTOS（`CMSIS_V2`）及独立 HAL 时基定时器；
@@ -284,11 +284,11 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
    - 在 `bsp/bsp_tim.c` 中修改 `id_to_hal()` 映射到新芯片的 `&htimx`；若迁步进功能，同步更新 `bsp/bsp_gpio.c` 的 `s_gpio_map[]`；
    - 在新工程 `Core/Src/main.c` 的 `HAL_TIM_PeriodElapsedCallback` 中加 1 行 `BSP_TIM_PeriodElapsedDispatch(htim);`，并在 `freertos.c` 加 1 行 `App_Init();`。
 
-### 副板最小移植实测记录（待拿到第二块开发板后补全）
+### 跨芯片移植实测记录（待补全）
 
 | 项目 | 记录内容 |
 | :--- | :--- |
-| 第二块目标 MCU 型号 | *待补充（例如 STM32F411CEU6 / STM32G431CBU6）* |
+| 目标 MCU 型号 | *待补充（例如 STM32F411CEU6 / STM32G431CBU6）* |
 | 移植涉及修改的文件清单 | *待实测后填写* |
 | 实测跑通项 | `[ ]` 1 路 UART 阻塞/DMA 收发 & 日志打印；`[ ]` 1 路 TIM 定时中断周期触发 |
 

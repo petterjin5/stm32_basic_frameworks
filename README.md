@@ -1,8 +1,8 @@
-# Omnissiah Link 2027 电控组考核任务一：basic_framework
+# basic_framework
 
-基于 **STM32F103C8T6 + FreeRTOS (CMSIS_RTOS_V2) + STM32 HAL** 构建的轻量级、模块化纯 C 语言嵌入式基础框架，参考湖南大学跃鹿战队 `basic_framework` 三层架构设计。
+基于 **STM32F103C8T6 + FreeRTOS (CMSIS_RTOS_V2) + STM32 HAL** 构建的轻量级、模块化纯 C 语言嵌入式基础框架，采用严格单向三层架构（BSP / Modules / Application）。
 
-- **长期定位**：不止用于完成任务一考核，更作为面向**各类机器人（云台 / 底盘 / 机械臂）与加工机（多轴定位 / 主轴）**的长期通用模板底座——兼容脉冲步进与 CAN/串口总线电机混合编组，追求跨项目复用、极简可控、易扩展与易移植。
+- **长期定位**：作为面向**各类机器人（云台 / 底盘 / 机械臂）与加工机（多轴定位 / 主轴）**的长期通用模板底座——兼容脉冲步进与 CAN/串口总线电机混合编组，追求跨项目复用、极简可控、易扩展与易移植。
 
 > 详细架构设计、模板复用边界、API 手册、电机抽象层与协议、FreeRTOS 任务分析、移植步骤、实测数据与排坑记录请查阅：
 > **[docs/framework_doc.md](docs/framework_doc.md)**
@@ -13,15 +13,15 @@
 
 依赖方向严格保持单向：`Core/ -> application/ -> modules/ -> bsp/ -> STM32 HAL / CMSIS`，`application/` 与 `modules/` **禁止直接调用任何 `HAL_*` 函数**。
 
-| 考核要求 | 当前状态 | 说明 |
+| 核心能力 / 模块 | 当前状态 | 说明 |
 | :--- | :--- | :--- |
 | 三层 C 语言架构（BSP / Module / Application） | **已完成并上板闭环** | `BSP + Modules + Application` 全链路跑通，`modules/` 与 `application/` 零 HAL 依赖 |
 | UART / CAN / I2C / TIM / GPIO 外设封装（每外设 ≥2 种模式） | **已完成并上板实测** | `UART`(阻塞/IT/DMA+IDLE)、`CAN`(阻塞/IT)、`I2C`(阻塞/DMA)、`TIM`(IT/PWM/OC_TOGGLE)、`GPIO`(写/翻转/读 + `NONE` 占位) |
 | 统一错误码与线程安全日志（禁止静默失败） | **已完成并实测** | `common/fw_err.h` + `bsp/bsp_log.c/.h`，支持 `!test` 校验失败、I2C 无从机错误及无效电机编号 `ERR_NOT_READY` |
 | FreeRTOS 任务划分与通信机制（队列/信号量/互斥锁） | **已完成并测出栈水位** | `commTask`(1024B, 剩 384B)、`monTask`(768B, 剩 392B)、`defaultTask`(512B) |
-| 购买硬件物资模块封装（`modules/`） | **已完成并上板实测** | 统一电机抽象层 `modules/motor/motor_if` + 通用脉冲/方向驱动 `modules/motor/motor_step_dir`（达川 `DC4218HB4401` 42 步进 + 律为 TB6600，12V/1.0A/8 细分）；支持单串口控多电机 |
-| 第二块不同型号 STM32 最小移植（1 UART + 1 TIM） | 已设计移植隔离边界，待副板实测 | `common/` 与 `modules/` 零改动复用，仅需调整 `bsp_uart.c` / `bsp_tim.c` 映射表与 `main.c` 转发 |
-| 完整 Git 渐进提交、Markdown 文档与演示视频 | 代码与文档已就绪，待推送与补材料 | 需推送至 GitHub/Gitee，补录真机演示视频并附 AI 对话记录 |
+| 通用电机抽象层与驱动（`modules/motor/`） | **已完成并上板实测** | 统一电机抽象层 `modules/motor/motor_if` + 通用脉冲/方向驱动 `modules/motor/motor_step_dir`（达川 `DC4218HB4401` 42 步进 + 律为 TB6600，12V/1.0A/8 细分）；支持单串口控多电机 |
+| 跨芯片移植适配（多型号 STM32） | 已设计移植隔离边界，待多平台实测 | `common/` 与 `modules/` 零改动复用，仅需调整 `bsp_uart.c` / `bsp_tim.c` 映射表与 `main.c` 转发 |
+| 文档与版本管理 | 持续维护中 | 含架构设计文档、API 手册、接线与串口指令速查及渐进式 Git 提交历史 |
 
 ---
 
