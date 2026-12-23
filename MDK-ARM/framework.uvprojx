@@ -828,10 +828,27 @@
               <FileType>1</FileType>
               <FilePath>..\bsp\bsp_i2c.c</FilePath>
             </File>
+            <File>
+              <FileName>bsp_gpio.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\bsp\bsp_gpio.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
           <GroupName>Modules</GroupName>
+          <Files>
+            <File>
+              <FileName>motor_if.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\modules\motor\motor_if.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_step_dir.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\modules\motor\motor_step_dir.c</FilePath>
+            </File>
+          </Files>
         </Group>
         <Group>
           <GroupName>Application</GroupName>

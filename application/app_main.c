@@ -5,6 +5,9 @@
 #include "bsp_can.h"
 #include "bsp_i2c.h"
 #include "cmsis_os2.h"
+#include <stdio.h>
+#include "motor/motor_if.h"
+#include "motor/motor_step_dir.h"
 #include <string.h>
 
 #define APP_RX_BUF_SIZE 64U  /* 把代码里所有 APP_RX_BUF_SIZE 原样替换成 64U , 末尾的 U 表示无符号整数*/
@@ -83,25 +86,121 @@ static void on_i2c_done(fw_err_t err, void *ctx)
     s_i2c_dma_res = err;
 }
 
+/* 项目电机装配表：以后换减速比、加新电机、换 CAN/串口总线电机，全只改这里 */
+static void init_motors(void)
+{
+    /* 0 号电机：[达川 DC4218HB4401 光轴 1:1 + TB6600 8 细分] */
+    const motor_step_dir_cfg_t m0_cfg = {
+        .pul_tim_id     = BSP_TIM_2,
+        .pul_tim_ch     = BSP_TIM_CH_1,       /* PA0 */
+        .dir_pin        = BSP_GPIO_STEP0_DIR, /* PB12 */
+        .ena_pin        = BSP_GPIO_STEP0_ENA, /* PB13（不想接可改 BSP_GPIO_NONE） */
+        .dir_invert     = 0U,
+        .ena_active_low = 1U,                 /* 常见 TB6600 低电平使能、高电平脱机 */
+        .steps_per_rev  = 200U,               /* 1.8° 步距角 = 200 整步/圈 */
+        .microstep      = 8U,                 /* 与 TB6600 拨码 8 细分保持一致 */
+        .gear_ratio     = 1.0f,               /* 光轴 1:1；装减速箱后改这里即可 */
+        .tim_clk_hz     = 1000000U,           /* TIM2 72分频 = 1MHz */
+        .max_freq_hz    = 8000U               /* 限频 8kHz，防开环高速丢步 */
+    };
+
+    /* 1 号电机：预留第 2 台[******型号********]（演示不同减速比 5:1 共存，接上即可直接控） */
+    const motor_step_dir_cfg_t m1_cfg = {
+        .pul_tim_id     = BSP_TIM_2,
+        .pul_tim_ch     = BSP_TIM_CH_2,       /* PA1 */
+        .dir_pin        = BSP_GPIO_STEP1_DIR, /* PB14 */
+        .ena_pin        = BSP_GPIO_STEP1_ENA, /* PB15 */
+        .dir_invert     = 0U,
+        .ena_active_low = 1U,
+        .steps_per_rev  = 200U,
+        .microstep      = 8U,
+        .gear_ratio     = 5.0f,               /* 5:1 减速箱示例 */
+        .tim_clk_hz     = 1000000U,
+        .max_freq_hz    = 8000U
+    };
+
+    fw_err_t e0 = Motor_StepDir_Register(0U, &m0_cfg);
+    fw_err_t e1 = Motor_StepDir_Register(1U, &m1_cfg);
+    if (e0 != FW_OK || e1 != FW_OK) {
+        LOG_E("MOTOR", "register err: m0=%s m1=%s", fw_err_str(e0), fw_err_str(e1));
+    } else {
+        LOG_I("MOTOR", "ready: id=0(1:1) id=1(5:1), send '?' for help");
+    }
+}
+
+/* 单串口控多电机解析器：返回 1 表示已作为电机指令处理，返回 0 走原回显 */
+static uint8_t handle_motor_cmd(const char *line)
+{
+    unsigned int id = 0U, en = 0U;
+    float a = 0.0f, b = 0.0f;
+
+    if (strcmp(line, "?") == 0) {
+        LOG_I("CMD", "m <id> <deg> <rpm> | v <id> <rpm> | e <id> <0|1> | s <id|all> | q <id>");
+        return 1U;
+    }
+    if (strcmp(line, "s all") == 0) {
+        Motor_StopAll();
+        LOG_I("MOTOR", "stop all OK");
+        return 1U;
+    }
+    if (sscanf(line, "m %u %f %f", &id, &a, &b) == 3) {
+        fw_err_t err = Motor_MoveRel((uint8_t)id, a, b);
+        LOG_I("MOTOR", "move id=%u deg=%.1f rpm=%.1f -> %s", id, a, b, fw_err_str(err));
+        return 1U;
+    }
+    if (sscanf(line, "v %u %f", &id, &a) == 2) {
+        fw_err_t err = Motor_SetVel((uint8_t)id, a);
+        LOG_I("MOTOR", "vel id=%u rpm=%.1f -> %s", id, a, fw_err_str(err));
+        return 1U;
+    }
+    if (sscanf(line, "e %u %u", &id, &en) == 2) {
+        fw_err_t err = Motor_Enable((uint8_t)id, (uint8_t)(en != 0U));
+        LOG_I("MOTOR", "enable id=%u en=%u -> %s", id, en, fw_err_str(err));
+        return 1U;
+    }
+    if (sscanf(line, "s %u", &id) == 1) {
+        fw_err_t err = Motor_Stop((uint8_t)id);
+        LOG_I("MOTOR", "stop id=%u -> %s", id, fw_err_str(err));
+        return 1U;
+    }
+    if (sscanf(line, "q %u", &id) == 1) {
+        motor_state_t st;
+        fw_err_t err = Motor_GetState((uint8_t)id, &st);
+        if (err == FW_OK) {
+            LOG_I("MOTOR", "id=%u pos=%.1fdeg rpm=%.1f en=%u busy=%u",
+                  id, st.pos_deg, st.vel_rpm, st.enabled, st.busy);
+        } else {
+            LOG_E("MOTOR", "query id=%u -> %s", id, fw_err_str(err));
+        }
+        return 1U;
+    }
+    return 0U;
+}
+
 /* 通信任务：平时阻塞等队列不占 CPU，收到帧立刻醒来处理 */
 static void comm_task_entry(void *arg)
 {
     (void)arg;
     app_rx_frame_t frame;
-    LOG_I("APP", "Framework started! Send any text (start with '!' to test err)");
+    char line[APP_RX_BUF_SIZE + 1U];
+    LOG_I("APP", "Framework started! Send '?' for motor cmd or '!' to test err");
 
     for (;;) {
-        if (osMessageQueueGet(s_rx_queue, &frame, NULL, osWaitForever) == osOK) {       /*osMessageQueueGet(队列ID, 接收存放地址, 优先级输出指针, 超时时间)*/
-            if (frame.data[0] == '!') {
-                /* 模拟数据校验失败路径，验证统一错误码日志 */
+        if (osMessageQueueGet(s_rx_queue, &frame, NULL, osWaitForever) == osOK) {
+            /* 拷贝并去掉末尾换行符，补上字符串结束符 '\0'，避免 sscanf 越界 */
+            uint16_t n = frame.len;
+            while (n > 0U && (frame.data[n - 1U] == '\r' || frame.data[n - 1U] == '\n')) {
+                n--;
+            }
+            memcpy(line, frame.data, n);
+            line[n] = '\0';
+
+            if (line[0] == '!') {
                 fw_err_t err = FW_ERR_CHECKSUM;
                 LOG_E("COMM", "frame check failed: %s (len=%u)", fw_err_str(err), frame.len);
-            } else {
-                LOG_I("COMM", "rx(%u): %.*s | free_stack=%luB",
-                      frame.len,
-                      (int)frame.len,
-                      (const char *)frame.data,
-                      (unsigned long)osThreadGetStackSpace(osThreadGetId()));
+            } else if (n > 0U && handle_motor_cmd(line) == 0U) {
+                LOG_I("COMM", "rx(%u): %s | free_stack=%luB",
+                      n, line, (unsigned long)osThreadGetStackSpace(osThreadGetId()));
             }
         }
     }
@@ -174,7 +273,7 @@ void App_Init(void)
         return;
     }
     const osThreadAttr_t comm_attr = {
-        .name = "commTask", .stack_size = 768U, .priority = osPriorityNormal
+        .name = "commTask", .stack_size = 1024U, .priority = osPriorityNormal
     };
     const osThreadAttr_t mon_attr = {
         .name = "monTask", .stack_size = 768U, .priority = osPriorityBelowNormal
@@ -252,4 +351,7 @@ void App_Init(void)
     } else {
         LOG_E("APP", "i2c register failed");
     }    
+    
+    /* 5. 注册项目电机表 */
+    init_motors();
 }
