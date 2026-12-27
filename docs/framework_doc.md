@@ -1,6 +1,6 @@
 # basic_framework 开发文档
 
-- **目标平台**：STM32F103C8T6（Cortex-M3，64 KB Flash / 20 KB RAM，72 MHz）
+- **目标平台**：STM32F103C8T6（默认主板，72 MHz，64 KB Flash / 20 KB RAM）& STM32F407VET6（已实测移植，168 MHz，512 KB Flash / 192 KB RAM）
 - **操作系统**：FreeRTOS（CMSIS-RTOS v2 接口，Heap_4 = 6144 Bytes）
 - **工具链**：STM32CubeMX 6.11.1（`STM32Cube FW_F1 V1.8.7`）+ Keil MDK-ARM（`ARMCC V5.06 update 5`，`--c99`，MicroLIB）
 - **架构模式**：严格单向三层纯 C 架构（BSP / Modules / Application）
@@ -51,9 +51,16 @@ basic_framework/
 ├── docs/
 │   ├── framework_doc.md          # 本文档
 │   └── images/
-│       ├── port_test1.png        # 串口实测截图
-│       └── motor_test1~11.*      # 步进电机接线与串口实测图（.png / .jpg）
-├── framework.ioc                 # STM32CubeMX 工程配置文件
+│       ├── port_test1.png        # F103 串口实测截图
+│       ├── motor_test1~11.*      # F103 步进电机接线与串口实测图（.png / .jpg）
+│       └── f407_test1~2.jpg      # F407 串口心跳与步进电机全指令实测截图
+├── ports/
+│   └── stm32f407vet6/            # STM32F407VET6 最小移植工程（零复制共享根目录 common/bsp/modules）
+│       ├── stm32f407vet6.ioc     # CubeMX 配置（168MHz / DMA2 / 32位TIM2设ARR=65535）
+│       ├── Core/ Drivers/ Middlewares/ MDK-ARM/
+│       └── application_f407/
+│           └── app_f407.c/.h     # F407 精简应用（UART1 + TIM3 心跳 + 单串口控多电机）
+├── framework.ioc                 # STM32F103C8T6 CubeMX 工程配置文件（根目录默认主板）
 └── README.md                     # 仓库首页导航
 ```
 
@@ -64,6 +71,18 @@ basic_framework/
 | `common/` + `modules/` | **零修改直接复制**（无任何 HAL 依赖，与具体 MCU、引脚和减速比完全解耦） |
 | `bsp/*.c` | 换芯片或调整接线时，**只改映射表**（`port_to_hal()` / `bus_to_hal()` / `id_to_hal()` / `s_gpio_map[]`） |
 | `application/` | 换机器人或加工机项目时，**只改电机装配表与业务逻辑**（增删电机、改 `gear_ratio` 或接入新总线驱动） |
+
+### 1.3 多芯片目录约定与“零复制共库”逻辑
+
+1. **目录约定（默认主板在根目录 + 新芯片放 `ports/<mcu>/`）**：
+   - 本框架保留已完成验证的 `STM32F103C8T6` 工程在根目录，确保开箱即用且不破坏既有 `.ioc` / `MDK-ARM/` 相对路径；
+   - 新增芯片工程统一置于 `ports/<mcu>/`（当前已落地 `ports/stm32f407vet6/`）。未来若同时维护 3 块以上芯片或规划 `v2.0` 大重构，可将默认主板一并归位到 `ports/stm32f103c8t6/`。
+2. **零复制共库机制**：
+   - `ports/stm32f407vet6/MDK-ARM/stm32f407vet6.uvprojx` 直接配置相对路径 `../../../common`、`../../../bsp`、`../../../modules`（以及 `../application_f407`），不往 `ports/` 下拷贝任何核心文件；
+   - 后续升级 `common/`、`bsp/` 或 `modules/`（例如加 `bsp_dwt`、`daemon` 看门狗或梯形加减速），**改 1 处，F103 与 F407 同步生效**，避免多份副本分叉。
+3. **模块化 BSP 按需裁剪原则**：
+   - 每个 `bsp_*.c` 各自独立，仅包含自身外设的 CubeMX 头文件（如 `bsp_can.c` 包含 `can.h`、`bsp_i2c.c` 包含 `i2c.h`）；
+   - 目标板工程只添加 CubeMX 实际开启的外设对应的 `.c` 文件（F407 最小移植未启用 CAN/I2C，因此仅引入 `bsp_uart.c`、`bsp_log.c`、`bsp_tim.c`、`bsp_gpio.c` 4 个文件，若误加未启用的模块会因缺少头文件直接报错）。
 
 ---
 
@@ -284,13 +303,27 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
    - 在 `bsp/bsp_tim.c` 中修改 `id_to_hal()` 映射到新芯片的 `&htimx`；若迁步进功能，同步更新 `bsp/bsp_gpio.c` 的 `s_gpio_map[]`；
    - 在新工程 `Core/Src/main.c` 的 `HAL_TIM_PeriodElapsedCallback` 中加 1 行 `BSP_TIM_PeriodElapsedDispatch(htim);`，并在 `freertos.c` 加 1 行 `App_Init();`。
 
-### 跨芯片移植实测记录（待补全）
+### STM32F407VET6 最小移植实测记录（已完成并真机验收）
 
 | 项目 | 记录内容 |
 | :--- | :--- |
-| 目标 MCU 型号 | *待补充（例如 STM32F411CEU6 / STM32G431CBU6）* |
-| 移植涉及修改的文件清单 | *待实测后填写* |
-| 实测跑通项 | `[ ]` 1 路 UART 阻塞/DMA 收发 & 日志打印；`[ ]` 1 路 TIM 定时中断周期触发 |
+| 目标 MCU 与时钟 | **`STM32F407VET6`**（8 MHz HSE → **168 MHz** 主频，APB1 定时器 **84 MHz**，FreeRTOS V10.3.1 Heap **8192 B**） |
+| 零修改共享文件（13 个） | `common/fw_err.h`、`bsp/bsp_{uart,log,tim,gpio}.c/.h`、`modules/motor/{motor_if,motor_step_dir}.c/.h` |
+| 移植新增 / 修改文件 | 新增 `ports/stm32f407vet6/application_f407/app_f407.c/.h`；仅在 `Core/Src/main.c`（`#include "bsp_tim.h"` + `BSP_TIM_PeriodElapsedDispatch(htim)`）与 `Core/Src/freertos.c`（`#include "app_f407.h"` + `App_Init()`）各加 **2 行** |
+| 编译与资源占用 | **`0 Error(s), 0 Warning(s)`**；`Code=29692 B`、`RO-data=888 B`、`RW-data=184 B`、`ZI-data=13784 B`（Flash ≈ **30.0 KB / 512 KB**，静态 RAM ≈ **13.6 KB / 192 KB**） |
+| 实测跑通项 | `[x]` `USART1` DMA+IDLE 收发、`?` 帮助、`!test -> ERR_CHECKSUM` 非静默错误返回<br>`[x]` `TIM3` 10 ms / 2 s 心跳长跑验证（`366000 ms`、`hb#183`、`tim3_ticks=36600` 零漂移，`comm_free=332B` / `mon_free=456B`）<br>`[x]` `TIM2 OC_TOGGLE` 步进电机全指令验收（`m 0 90 20`、`m 0 -360 30`、`v 0 40`、`s all`、`e 0 0`、`e 0 1` 全部实测通过） |
+
+#### F103 → F407 关键硬件差异对照
+
+| 差异点 | STM32F103C8T6 | STM32F407VET6 | 处理方式 |
+| :--- | :--- | :--- | :--- |
+| APB1 定时器时钟 | 72 MHz | **84 MHz** | `TIM2` 分频改 `84-1`（保持 1 MHz），`TIM3` 改 `8400-1, ARR=100-1`（保持 10 ms） |
+| `USART1` DMA 控制器 | `DMA1_Channel4/5` | **`DMA2_Stream2/7`** | `bsp_uart.c` 通过 `huart->hdmarx` 自动解耦，**源码零修改** |
+| `TIM2` 计数器位宽 | 16 位（`0~65535`） | **32 位** | CubeMX 必须手动将 `TIM2 ARR` 设为 **`65535`**，保证与 `bsp_tim.c` 的 `uint16_t` 自动回绕一致 |
+| `FreeRTOSConfig.h` | FW_F1 V1.8.7 需手动补 3 个宏 | FW_F4 V10.3.1 已原生自带 | 直接生成即编过，无需补宏 |
+
+![F407串口与心跳实测](images/f407_test1.jpg)
+![F407步进电机全指令实测](images/f407_test2.jpg)
 
 ---
 
@@ -298,10 +331,9 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
 
 ### 6.1 编译与资源占用实测
 
-基于 Keil MDK-ARM（`Armcc V5.06 update 5`，`--c99`，勾选 `Use MicroLIB`）编译 `framework.uvprojx` 最新实测结果（含 `bsp_gpio` + `TIM2 OC_TOGGLE` + `modules/motor/`）：
-- **构建结果**：**`0 Error(s), 0 Warning(s)`**（成功生成 `framework.axf`）
-- **Program Size**：`Code = 39108 B`、`RO-data = 816 B`、`RW-data = 220 B`、`ZI-data = 12332 B`
-- **资源余量**：Flash 占用约 **39.2 KB / 64 KB（61.3%）**，静态 RAM 占用约 **12.3 KB / 20 KB（61.3%）**，FreeRTOS Heap 分配 6144 B。
+基于 Keil MDK-ARM（`Armcc V5.06 update 5`，`--c99`，勾选 `Use MicroLIB`）编译实测结果：
+- **STM32F103C8T6（`framework.uvprojx`，含 UART/CAN/I2C/TIM/GPIO + `modules/motor/`）**：**`0 Error(s), 0 Warning(s)`**；`Code = 39108 B`、`RO-data = 816 B`、`RW-data = 220 B`、`ZI-data = 12332 B`（Flash ≈ **39.2 KB / 64 KB [61.3%]**，静态 RAM ≈ **12.3 KB / 20 KB [61.3%]**，FreeRTOS Heap 6144 B）。
+- **STM32F407VET6（`ports/stm32f407vet6/MDK-ARM/stm32f407vet6.uvprojx`，最小移植）**：**`0 Error(s), 0 Warning(s)`**；`Code = 29692 B`、`RO-data = 888 B`、`RW-data = 184 B`、`ZI-data = 13784 B`（Flash ≈ **30.0 KB / 512 KB [5.9%]**，静态 RAM ≈ **13.6 KB / 192 KB [7.1%]**，FreeRTOS Heap 8192 B）。
 
 ### 6.2 真机串口实测项目汇总（XCOM `115200 8N1`）
 
@@ -370,3 +402,20 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
 | 7 | 配置 `TIM2` 与步进 `DIR/ENA` 后复查代码发现 `tim.c` 为 `TIM_OCMODE_TIMING`、`gpio.c` 初始化了 `PC13~15` | CubeMX 中 `TIM2` CH1~4 模式仍停留在 `Frozen`（引脚不会翻转），且芯片图将 `PB13~15` 误点为 `PC13~15`（后备供电域最大仅 3 mA，带不动光耦） | 回到 CubeMX 将 `TIM2` 4 通道均改为 `Toggle on match`，清除 `PC13~15` 并改为 `PB12~15` 输出，重新生成代码 |
 | 8 | 接线调试中途 XCOM 变成 `R:0` 完全无日志 | CH340 与面包板之间拼接了中继公母转接杜邦线，出现松动虚接/线序接串 | 去掉中继转接改为 3 根杜邦线直连（`PA9->RXD`、`PA10->TXD`、`GND->GND`）并在 XCOM 重新关闭/打开串口后恢复 |
 | 9 | 软件已正常发完 400 个脉冲（`pos=90.0deg`）但步进电机不转 | 4 根杜邦线直接按顺序插在电机 6P 白座上，与原装线束 `A+黑/A-绿/B+红/B-蓝` 的线圈针脚顺序不匹配（A/B 组绕组接串） | 断电拔线后用“两两短接手拧测阻力法”重新找出真正成对的 A/B 线圈接入 TB6600，随后全功能跑通 |
+
+---
+
+## 8. 后续演进与优化路线（Roadmap）
+
+结合通用嵌入式优化原则、`HNUYueLuRM/basic_framework`（机器人电控）与 `grblHAL`（CNC / 加工机）的工程实践，`v1.0` 基线发布后按投入产出比分阶段推进以下优化：
+
+| 阶段 | 优化项 | 预期收益与设计要点 |
+| :--- | :--- | :--- |
+| **P0（底层加固）** | ① `TIM2_IRQn` 提权至 `2`（高于 `MAX_SYSCALL=5`）<br>② 内存瘦身 + 栈溢出检测<br>③ 新增 `bsp_dwt`（基于 `DWT->CYCCNT`） | `on_pulse_done` 不调任何 RTOS API，提权后彻底消除临界区带来的步进脉冲抖动；`startup` 的 `Heap_Size` 缩至 `0x0`、`configTIMER_TASK_STACK_DEPTH` 减半可省 ~1 KB RAM，并开启 `configCHECK_FOR_STACK_OVERFLOW = 2`；`bsp_dwt` 在 M3/M4 原生提供不占定时器的微秒级 `dt` |
+| **P1（工程可靠化）** | ④ 新增 `modules/daemon` 离线守护看门狗（静态池版）<br>⑤ 抽离 `board_cfg.h` 与 `app_cmd.c`<br>⑥ `bsp_log` 升级 DMA + RingBuffer 异步发送 | 通信或总线电机失联超时自动触发 `Motor_StopAll()` 防飞车/撞机；换机型仅改 `board_cfg.h`；日志打印由 ~5 ms 阻塞压至 `< 30 µs`，不卡控制环 |
+| **P2（按需演进）** | ⑦ 新增 `modules/algorithm/`（梯形加减速挂接 `motor_ops_t.update` + PID）<br>⑧ 接入 CAN / RS485 总线电机插件<br>⑨ PC 端 `mock_bsp.c` 单元测试<br>⑩ ≥3 子系统时引入静态无 `malloc` 版 `message_center` 与 CMake + GCC 并行构建 | 加工机高速防失步、机器人闭环控制、利用零 HAL 特性在电脑秒级回归测试运动换算与边界错误码 |
+
+### 明确不做与避坑项
+
+- **不做 Tickless Idle 低功耗休眠**：本框架定位为机器人与加工机，功耗大头在电机与驱动器，引入休眠会打断脉冲与实时通信响应。
+- **不盲改 CMSIS_V2 关键宏**：当前使用 `CMSIS_RTOS_V2`（`osPriorityNormal = 24`，且 `cmsis_os2.c` 强引用 `xTimerCreate`），**不能**直接把 `configMAX_PRIORITIES` 改成 `8`，也**不能**直接关 `configUSE_TIMERS = 0`。

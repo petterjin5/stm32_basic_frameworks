@@ -1,6 +1,6 @@
 # basic_framework
 
-基于 **STM32F103C8T6 + FreeRTOS (CMSIS_RTOS_V2) + STM32 HAL** 构建的轻量级、模块化纯 C 语言嵌入式基础框架，采用严格单向三层架构（BSP / Modules / Application）。
+基于 **STM32F103C8T6 / STM32F407VET6 + FreeRTOS (CMSIS_RTOS_V2) + STM32 HAL** 构建的轻量级、模块化纯 C 语言嵌入式基础框架，采用严格单向三层架构（BSP / Modules / Application）。
 
 - **长期定位**：作为面向**各类机器人（云台 / 底盘 / 机械臂）与加工机（多轴定位 / 主轴）**的长期通用模板底座——兼容脉冲步进与 CAN/串口总线电机混合编组，追求跨项目复用、极简可控、易扩展与易移植。
 
@@ -20,8 +20,14 @@
 | 统一错误码与线程安全日志（禁止静默失败） | **已完成并实测** | `common/fw_err.h` + `bsp/bsp_log.c/.h`，支持 `!test` 校验失败、I2C 无从机错误及无效电机编号 `ERR_NOT_READY` |
 | FreeRTOS 任务划分与通信机制（队列/信号量/互斥锁） | **已完成并测出栈水位** | `commTask`(1024B, 剩 384B)、`monTask`(768B, 剩 392B)、`defaultTask`(512B) |
 | 通用电机抽象层与驱动（`modules/motor/`） | **已完成并上板实测** | 统一电机抽象层 `modules/motor/motor_if` + 通用脉冲/方向驱动 `modules/motor/motor_step_dir`（达川 `DC4218HB4401` 42 步进 + 律为 TB6600，12V/1.0A/8 细分）；支持单串口控多电机 |
-| 跨芯片移植适配（多型号 STM32） | 已设计移植隔离边界，待多平台实测 | `common/` 与 `modules/` 零改动复用，仅需调整 `bsp_uart.c` / `bsp_tim.c` 映射表与 `main.c` 转发 |
-| 文档与版本管理 | 持续维护中 | 含架构设计文档、API 手册、接线与串口指令速查及渐进式 Git 提交历史 |
+| 跨芯片移植适配（多型号 STM32） | **已完成并上板实测（STM32F407VET6）** | `ports/stm32f407vet6/` 零复制共享根目录 `common/`、`bsp/`、`modules/`；168 MHz / APB1 84 MHz / DMA2 下串口心跳 6 分钟零漂移，步进电机全指令实测通过 |
+| 文档与版本管理 | 持续维护中 | 含架构设计文档、API 手册、接线与串口指令速查、优化路线图及渐进式 Git 提交历史 |
+
+### 多芯片目录约定与零复制共库逻辑
+
+- **默认主板在根目录，移植工程放 `ports/`**：`STM32F103C8T6` 工程保留在仓库根目录（开箱即用，避免搬动 `.ioc` 与生成目录带来路径风险）；新增主控统一放在 `ports/<mcu>/`（如 `ports/stm32f407vet6/`）。后续若扩展到 3 块以上芯片或进入 `v2.0`，可再统一归位至 `ports/`。
+- **零复制共库（Single Source of Truth）**：`ports/stm32f407vet6/` 通过 Keil 相对路径（`../../../common`、`../../../bsp`、`../../../modules`）直接引用根目录**同一份**核心源码——**0 复制、0 修改**，后续修复 Bug 或升级驱动时双芯片自动同步生效。
+- **模块化 BSP 按需裁剪**：各 `bsp_*.c` 彼此独立，目标板 CubeMX 开了哪些外设，工程里就只加对应的 `.c` 文件（例如 F407 最小移植未启用 CAN/I2C，因此仅添加 `bsp_uart.c`、`bsp_log.c`、`bsp_tim.c`、`bsp_gpio.c` 4 个文件，不拖入 `bsp_can.c` / `bsp_i2c.c`）。
 
 ---
 
@@ -49,8 +55,9 @@
 ## 三、快速构建、烧录与串口指令
 
 1. **开发环境**：STM32CubeMX 6.11.1 + Keil MDK-ARM V5（ARMCC V5.06 `--c99` + **MicroLIB**，工程文件 [MDK-ARM/framework.uvprojx](MDK-ARM/framework.uvprojx)）。
-2. **编译**：用 Keil 打开 `MDK-ARM/framework.uvprojx`，按 **`F7`**（Build Target）。
-   - 最新实测体积（`ARMCC V5.06 update 5`）：**`0 Error(s), 0 Warning(s)`**，`Code=39108 B`、`RO-data=816 B`、`RW-data=220 B`、`ZI-data=12332 B`（Flash ≈ **39.2 KB / 64 KB**，静态 RAM ≈ **12.3 KB / 20 KB**）。
+2. **编译**：
+   - **默认主板 STM32F103C8T6**：打开 [MDK-ARM/framework.uvprojx](MDK-ARM/framework.uvprojx) 按 **`F7`**；实测（`ARMCC V5.06 update 5`）：**`0 Error(s), 0 Warning(s)`**，`Code=39108 B`、`RO-data=816 B`、`RW-data=220 B`、`ZI-data=12332 B`（Flash ≈ **39.2 KB / 64 KB**，静态 RAM ≈ **12.3 KB / 20 KB**）。
+   - **移植工程 STM32F407VET6**：打开 [ports/stm32f407vet6/MDK-ARM/stm32f407vet6.uvprojx](ports/stm32f407vet6/MDK-ARM/stm32f407vet6.uvprojx) 按 **`F7`**；实测：**`0 Error(s), 0 Warning(s)`**，`Code=29692 B`、`RO-data=888 B`、`RW-data=184 B`、`ZI-data=13784 B`（Flash ≈ **30.0 KB / 512 KB**，静态 RAM ≈ **13.6 KB / 192 KB**）。
 3. **烧录与串口观察**：
    - 使用 ST-Link 通过 SWD（`SWDIO/SWCLK/GND/3.3V`）按 **`F8`** 下载；
    - USB 转 TTL（CH340）直连 `PA9 -> RXD`、`PA10 -> TXD`、`GND -> GND`，串口助手设为 **`115200 8N1`**，按 **`RESET`** 查看开机日志、I2C 自检错误码、2 秒定时心跳、CAN 回环报文及电机就绪提示。
