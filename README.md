@@ -1,11 +1,19 @@
-# basic_framework
+# basic_framework v1.0
+### 前言
+基于自身多竞赛项目原因，作者开发了本项目，用于适配各类竞赛不同环境下的各种不同的需求，以致于方便解决各项目的电控问题。这是一个通用嵌入式控制框架，可用于机器人主控或其他设备。你可以基于这些良好抽象的功能打造自己的模块或应用，用串口收发实现控制，不需要繁琐修改硬件代码。
 
-基于 **STM32F103C8T6 / STM32F407VET6 + FreeRTOS (CMSIS_RTOS_V2) + STM32 HAL** 构建的轻量级、模块化纯 C 语言嵌入式基础框架，采用严格单向三层架构（BSP / Modules / Application）。
+
+本项目基于 **STM32F103C8T6 / STM32F407VET6 + FreeRTOS (CMSIS_RTOS_V2) + STM32 HAL** 构建的轻量级、模块化纯 C 语言嵌入式基础框架，采用严格单向三层架构（BSP / Modules / Application）。
 
 - **长期定位**：作为面向**各类机器人（云台 / 底盘 / 机械臂）与加工机（多轴定位 / 主轴）**的长期通用模板底座——兼容脉冲步进与 CAN/串口总线电机混合编组，追求跨项目复用、极简可控、易扩展与易移植。
 
-> 详细架构设计、模板复用边界、API 手册、电机抽象层与协议、FreeRTOS 任务分析、移植步骤、实测数据与排坑记录请查阅：
-> **[docs/framework_doc.md](docs/framework_doc.md)**
+### 文档导航
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| **`README.md`（当前）** | 项目定位、模块进度、共库逻辑、引脚总表、编译构建、串口指令与接线速查 |
+| **[docs/framework_doc.md](docs/framework_doc.md)** | 框架开发总文档：架构图、API 手册、FreeRTOS 任务、F407 移植、实测数据、排坑记录与优化 Roadmap |
+| **[docs/motor_control_guide.md](docs/motor_control_guide.md)** | **电机控制与换机指南（新手版）**：公式换算、参数逐行注解、多电机扩展、省脚方案与串口实测剧本 |
 
 ---
 

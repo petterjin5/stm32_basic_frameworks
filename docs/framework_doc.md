@@ -1,5 +1,7 @@
 # basic_framework 开发文档
 
+> **文档导航**：[仓库首页 (README)](../README.md) ｜ **框架开发总文档（当前）** ｜ [电机控制与换机指南](motor_control_guide.md)
+
 - **目标平台**：STM32F103C8T6（默认主板，72 MHz，64 KB Flash / 20 KB RAM）& STM32F407VET6（已实测移植，168 MHz，512 KB Flash / 192 KB RAM）
 - **操作系统**：FreeRTOS（CMSIS-RTOS v2 接口，Heap_4 = 6144 Bytes）
 - **工具链**：STM32CubeMX 6.11.1（`STM32Cube FW_F1 V1.8.7`）+ Keil MDK-ARM（`ARMCC V5.06 update 5`，`--c99`，MicroLIB）
@@ -49,7 +51,8 @@ basic_framework/
 ├── application/
 │   └── app_main.c/.h             # 应用入口、项目电机装配表与 FreeRTOS 任务调度（commTask、monTask）
 ├── docs/
-│   ├── framework_doc.md          # 本文档
+│   ├── framework_doc.md          # 本文档（架构、API、移植、实测与排坑总册）
+│   ├── motor_control_guide.md    # 电机控制与换机指南（公式换算、参数注解、多电机与串口教学）
 │   └── images/
 │       ├── port_test1.png        # F103 串口实测截图
 │       ├── motor_test1~11.*      # F103 步进电机接线与串口实测图（.png / .jpg）
@@ -203,6 +206,8 @@ basic_framework/
 
 ### 3.9 `modules/motor` 统一电机抽象层、通用步进驱动与单串口多电机协议
 
+> **新手实操教程**：换电机怎么用公式算参数、逐字段代码注解、多电机扩展与串口联调剧本，请直接看 **[电机控制与换机指南](motor_control_guide.md)**。
+
 - **`motor_if.h` 统一 API**（静态槽位上限 `MOTOR_MAX_NUM = 8U`）：
   - `Motor_Register(id, ops, drv_ctx)`：驱动自注册到统一编号槽位（禁止重复注册）。
   - `Motor_Enable(id, enable)` / `Motor_SetVel(id, rpm)` / `Motor_MoveRel(id, deg, rpm)` / `Motor_Stop(id)` / `Motor_GetState(id, &st)`：上层统一控制与状态查询接口。
@@ -313,6 +318,7 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
 | 编译与资源占用 | **`0 Error(s), 0 Warning(s)`**；`Code=29692 B`、`RO-data=888 B`、`RW-data=184 B`、`ZI-data=13784 B`（Flash ≈ **30.0 KB / 512 KB**，静态 RAM ≈ **13.6 KB / 192 KB**） |
 | 实测跑通项 | `[x]` `USART1` DMA+IDLE 收发、`?` 帮助、`!test -> ERR_CHECKSUM` 非静默错误返回<br>`[x]` `TIM3` 10 ms / 2 s 心跳长跑验证（`366000 ms`、`hb#183`、`tim3_ticks=36600` 零漂移，`comm_free=332B` / `mon_free=456B`）<br>`[x]` `TIM2 OC_TOGGLE` 步进电机全指令验收（`m 0 90 20`、`m 0 -360 30`、`v 0 40`、`s all`、`e 0 0`、`e 0 1` 全部实测通过） |
 
+
 #### F103 → F407 关键硬件差异对照
 
 | 差异点 | STM32F103C8T6 | STM32F407VET6 | 处理方式 |
@@ -322,8 +328,9 @@ s_rx_queue ──► commTask (handle_motor_cmd) ──► motor_if (按 id 分�
 | `TIM2` 计数器位宽 | 16 位（`0~65535`） | **32 位** | CubeMX 必须手动将 `TIM2 ARR` 设为 **`65535`**，保证与 `bsp_tim.c` 的 `uint16_t` 自动回绕一致 |
 | `FreeRTOSConfig.h` | FW_F1 V1.8.7 需手动补 3 个宏 | FW_F4 V10.3.1 已原生自带 | 直接生成即编过，无需补宏 |
 
-![F407串口与心跳实测](images/f407_test1.jpg)
-![F407步进电机全指令实测](images/f407_test2.jpg)
+![f407_test1](images\f407_test1.jpg)
+![f407_test2](images\f407_test2.jpg)
+![f407_test3](images\f407_test3.jpg)
 
 ---
 
