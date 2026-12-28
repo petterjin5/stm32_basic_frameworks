@@ -12,8 +12,8 @@
 | 文档 | 内容说明 |
 | :--- | :--- |
 | **`README.md`（当前）** | 项目定位、模块进度、共库逻辑、引脚总表、编译构建、串口指令与接线速查 |
-| **[docs/framework_doc.md](docs/framework_doc.md)** | 框架开发总文档：架构图、API 手册、FreeRTOS 任务、F407 移植、实测数据、排坑记录与优化 Roadmap |
-| **[docs/motor_control_guide.md](docs/motor_control_guide.md)** | **电机控制与换机指南（新手版）**：公式换算、参数逐行注解、多电机扩展、省脚方案与串口实测剧本 |
+| **[docs/framework_doc.md](docs/framework_doc.md)** | **框架开发总文档（！！！要使用框架直接看这里就行！！！）**：架构图、API 手册、FreeRTOS 任务、F407 移植、实测数据、排坑记录与优化 Roadmap  |
+| **[docs/motor_control_guide.md](docs/motor_control_guide.md)** | **电机控制与换机指南（！！！要接电机看这里！！！）**：公式换算、参数逐行注解、多电机扩展、省脚方案与串口实测剧本  |
 
 ---
 
